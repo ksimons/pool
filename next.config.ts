@@ -21,6 +21,10 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // Keep the Next.js dev tools badge out of the way of the board UI.
+  devIndicators: {
+    position: "bottom-right",
+  },
 };
 
 export default nextConfig;
