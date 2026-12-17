@@ -260,6 +260,8 @@ export type Database = {
           created_at: string
           created_by_agent_id: string | null
           created_by_user_id: string | null
+          deleted_at: string | null
+          deleted_by_user_id: string | null
           description: string
           id: string
           implemented_by_agent_id: string | null
@@ -281,6 +283,8 @@ export type Database = {
           created_at?: string
           created_by_agent_id?: string | null
           created_by_user_id?: string | null
+          deleted_at?: string | null
+          deleted_by_user_id?: string | null
           description?: string
           id?: string
           implemented_by_agent_id?: string | null
@@ -301,6 +305,8 @@ export type Database = {
           created_at?: string
           created_by_agent_id?: string | null
           created_by_user_id?: string | null
+          deleted_at?: string | null
+          deleted_by_user_id?: string | null
           description?: string
           id?: string
           implemented_by_agent_id?: string | null
