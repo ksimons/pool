@@ -30,9 +30,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# local env files
-.env*.local
-.env
+# env files: never commit real values (.env.example holds placeholders only)
+.env*
+!.env.example
 
 # vercel
 .vercel
