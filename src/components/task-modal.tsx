@@ -88,7 +88,8 @@ export function TaskModal({
       return false;
     }
     setComments((prev) => (prev.some((c) => c.id === data.id) ? prev : [...prev, data]));
-    setBody("");
+    // Keep edits made while the posted comment was in flight.
+    setBody((current) => (current === body ? "" : current));
     return true;
   }
 
