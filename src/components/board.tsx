@@ -1,5 +1,6 @@
 "use client";
 
+import { AutoGrowTextarea } from "./auto-grow-textarea";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
@@ -306,7 +307,8 @@ function NewTaskForm({
   if (!onClose) {
     return (
       <form className="mt-2" onSubmit={submit}>
-        <input
+        <AutoGrowTextarea
+          singleLine
           aria-label={`Quick add to ${statusLabel(status)}`}
           value={title}
           onChange={(e) => setTitle(e.target.value)}

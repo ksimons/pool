@@ -1,5 +1,6 @@
 "use client";
 
+import { AutoGrowTextarea } from "./auto-grow-textarea";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { STATUSES, agentLabel, shortId, type Agent, type Comment, type Task, type TaskStatus } from "@/lib/kanban";
@@ -243,12 +244,13 @@ export function TaskModal({
           </li>
         ))}
       </ul>
-      <form onSubmit={addComment} className="mt-3 flex gap-2">
-        <input
+      <form onSubmit={addComment} className="mt-3 flex items-end gap-2">
+        <AutoGrowTextarea
+          aria-label="Comment"
           value={body}
           onChange={(e) => setBody(e.target.value)}
           placeholder="Write a comment…"
-          className="flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+          className="min-w-0 flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-500"
         />
         <button className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white">Send</button>
       </form>
