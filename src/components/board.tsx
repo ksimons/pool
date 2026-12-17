@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
+  DragOverlay,
   PointerSensor,
   useDraggable,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import { createClient } from "@/lib/supabase/client";
 import { STATUSES, agentLabel, type Agent, type Board as BoardRow, type Task, type TaskStatus } from "@/lib/kanban";
@@ -22,6 +24,7 @@ export function Board({ boardId }: { boardId: string }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [agents, setAgents] = useState<Record<string, Agent>>({});
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showAccess, setShowAccess] = useState(false);
   const [error, setError] = useState("");
   const [live, setLive] = useState(false);
@@ -99,7 +102,12 @@ export function Board({ boardId }: { boardId: string }) {
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
+  function onDragStart(e: DragStartEvent) {
+    setDraggingId(String(e.active.id));
+  }
+
   async function onDragEnd(e: DragEndEvent) {
+    setDraggingId(null);
     const task = tasks.find((t) => t.id === e.active.id);
     const status = e.over?.id as TaskStatus | undefined;
     if (!task || !status || task.status === status) return;
@@ -122,6 +130,7 @@ export function Board({ boardId }: { boardId: string }) {
   }
 
   const openTask = tasks.find((t) => t.id === openTaskId) ?? null;
+  const draggingTask = tasks.find((t) => t.id === draggingId) ?? null;
 
   return (
     <div className="flex h-screen flex-col">
@@ -147,7 +156,12 @@ export function Board({ boardId }: { boardId: string }) {
           </button>
         </p>
       )}
-      <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+      <DndContext
+        sensors={sensors}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => setDraggingId(null)}
+      >
         <div className="flex flex-1 gap-4 overflow-x-auto p-6">
           {STATUSES.map((s) => (
             <Column
@@ -161,6 +175,17 @@ export function Board({ boardId }: { boardId: string }) {
             />
           ))}
         </div>
+        {/* The dragged card is drawn in an overlay so it floats above every column
+            instead of being clipped by the scrolling list it came from. */}
+        <DragOverlay dropAnimation={null}>
+          {draggingTask && (
+            <CardBody
+              task={draggingTask}
+              agents={agents}
+              className="rotate-2 cursor-grabbing border-zinc-300 shadow-xl"
+            />
+          )}
+        </DragOverlay>
       </DndContext>
       {openTask && (
         <TaskModal
@@ -249,23 +274,36 @@ function Card({
   agents: Record<string, Agent>;
   onOpen: (id: string) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: task.id });
-  const assignee = task.assignee_agent_id ? agents[task.assignee_agent_id] : null;
-  const style = transform
-    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
-    : undefined;
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id });
 
+  // While dragging, the card itself stays put as a faded placeholder; the moving copy is
+  // rendered by the DragOverlay in Board.
   return (
     <button
       ref={setNodeRef}
-      style={style}
       {...listeners}
       {...attributes}
       onClick={() => onOpen(task.id)}
-      className={`rounded-lg border border-zinc-200 bg-white p-3 text-left text-sm shadow-sm hover:border-zinc-400 ${
-        isDragging ? "z-10 opacity-80 shadow-lg" : ""
-      }`}
+      className={`rounded-lg text-left ${isDragging ? "opacity-40" : ""}`}
     >
+      <CardBody task={task} agents={agents} className="hover:border-zinc-400" />
+    </button>
+  );
+}
+
+function CardBody({
+  task,
+  agents,
+  className = "",
+}: {
+  task: Task;
+  agents: Record<string, Agent>;
+  className?: string;
+}) {
+  const assignee = task.assignee_agent_id ? agents[task.assignee_agent_id] : null;
+
+  return (
+    <div className={`rounded-lg border border-zinc-200 bg-white p-3 text-left text-sm shadow-sm ${className}`}>
       <div className="font-medium text-zinc-900">{task.title}</div>
       {task.description && (
         <div className="mt-1 line-clamp-2 text-xs text-zinc-500">{task.description}</div>
@@ -293,6 +331,6 @@ function Card({
           <code className="truncate rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-600">{task.branch}</code>
         )}
       </div>
-    </button>
+    </div>
   );
 }
