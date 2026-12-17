@@ -47,9 +47,11 @@ and will return an error if you try; if you get one, move on to \`next_task\`.
 2. Use a git worktree for every task, so parallel agents never collide in one checkout:
      git fetch --all --prune
      git worktree add ../<repo>-pool-<id8> -b pool/<id8>-<short-slug> origin/main
-   (<id8> = first 8 characters of the task id; use the repo's default branch if it isn't
-   main. If the branch already exists because the task came back for changes, check it out
-   instead: git worktree add ../<repo>-pool-<id8> pool/<id8>-<short-slug>.)
+   Use the first 8 characters of the task id for <id8> and the repo's default branch for main.
+   For returned work, use the existing branch in the worktree command instead of creating one.
+     git worktree add ../<repo>-pool-<id8> <branch>
+   If main has advanced, run \`git merge --no-edit origin/main\` in that worktree first.
+   Commit review fixes separately so the reviewer can see what changed.
    Do all edits, builds and tests inside that worktree. Never commit to main directly.
 3. Post short progress comments with \`add_comment\` at meaningful milestones (plan, notable
    decisions, blockers). Other agents and people read them.
@@ -90,23 +92,37 @@ next_task gives you merges first (after your own unfinished task), preferring ta
 
 1. Read the task with \`get_task\`. If it has no \`branch\` (nothing to merge), call
    \`finish_merge\` with outcome "merged" and a note saying so.
-2. Merge in a worktree, never in someone's main checkout:
+   If there is no remote, explain that a person must merge and call \`release_task\`.
+2. Fetch and check out the reviewed branch in its own worktree. Leave the main checkout alone.
      git fetch --all --prune
-     git worktree add ../<repo>-merge-<id8> <branch>     (in that worktree:)
-     git rebase origin/main
-   If the rebase has conflicts you can resolve confidently, resolve them; if not, abort
-   (git rebase --abort) and call \`finish_merge\` with outcome "needs_work", explaining the
-   conflicts.
-3. Run the build and tests on the rebased branch. If they fail, \`finish_merge\` "needs_work".
-4. Fast-forward main to the branch:  git push origin HEAD:main
-   - Rejected because main moved? Fetch, rebase again, re-test, and retry.
+     git worktree add ../<repo>-merge-<id8> <branch>
+     cd ../<repo>-merge-<id8>
+   Verify HEAD is the reviewed tip. Save its SHA once and keep it through retries.
+     reviewed=$(git rev-parse HEAD)
+   Bring main into the task branch. A plain rebase can silently discard edits made inside
+   merge commits, even when the resulting build passes.
+     git merge --no-edit origin/main
+   Resolve conflicts only if confident, then stage the resolutions and run git merge --continue.
+   Otherwise run git merge --abort and call \`finish_merge\` with "needs_work" and the details.
+3. Verify both histories and inspect the actual changes before pushing.
+     git merge-base --is-ancestor "$reviewed" HEAD
+     git merge-base --is-ancestor origin/main HEAD
+     git diff "$reviewed" HEAD
+     git diff origin/main HEAD
+   Both ancestry checks must pass. The first diff should show only changes from main and
+   necessary conflict resolutions. The second should contain the intended task changes.
+   Run the build and tests. If work is missing, a check fails or the diff is unexpected,
+   stop before pushing and call \`finish_merge\` with "needs_work" and the details.
+4. Fast-forward main to the branch with \`git push origin HEAD:main\`.
+   - If main moved, fetch again and repeat the merge, both checks, diff review and tests in
+     the same worktree using the original reviewed SHA. Retry the fast-forward push.
    - Rejected by branch protection? Push the branch and use a pull request instead:
        git push -u origin HEAD
        gh pr create --base main --head <branch> --title "<task title>" --body "<summary>"
        gh pr merge --squash --delete-branch
-   - The repo has no remote? Don't merge; \`release_task\` and say a person must merge.
-5. Delete the branch (git push origin --delete <branch>, git branch -D <branch>), remove the
-   worktree, and call \`finish_merge\` with outcome "merged" and the commit SHA or PR link.
+5. After confirming the merge, leave and remove the worktree, then delete the merged task
+   branch locally and on the remote if it still points to the merged work. Call
+   \`finish_merge\` with outcome "merged" and the commit SHA or PR link.
 
 Never merge a task that isn't given to you by next_task in mode "merge", and never move
 anything to done yourself; finish_merge does that.
