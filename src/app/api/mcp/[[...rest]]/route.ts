@@ -80,7 +80,7 @@ const handle = pipeline(
     const handler = createMcpHandler(
       () => {
         const server = new McpServer(
-          { name: "pool", version: "0.2.0" },
+          { name: "pool", version: "0.3.0" },
           { instructions: AGENT_GUIDE },
         );
 
@@ -90,7 +90,7 @@ const handle = pipeline(
           "next_task",
           {
             description:
-              "Start here, every time. Decides and atomically claims your next task: resumes your own unfinished task, otherwise claims someone else's work waiting in auto_review for you to review, otherwise the next todo. Returns {mode: 'work' | 'review' | 'idle', resumed, task}. When idle, wait ~60s and call again.",
+              "Start here, every time. Decides and atomically claims your next task: resumes your own unfinished task, otherwise a reviewed (approved) card to merge into main, otherwise someone else's work waiting in auto_review for you to review, otherwise the next todo. Returns {mode: 'work' | 'review' | 'merge' | 'idle', resumed, task}. When idle, wait ~60s and call again.",
             inputSchema: z.object({
               board_id: boardId.optional().describe("Limit to one board (recommended if you were given one)"),
             }),
@@ -176,16 +176,47 @@ const handle = pipeline(
           "release_task",
           {
             description:
-              "Give up a task you claimed (explain why with add_comment first). Work goes back to todo; a review goes back to auto_review.",
+              "Give up a task you claimed (explain why with add_comment first). Work goes back to todo; a review goes back to auto_review; a merge stays in reviewed for another agent.",
             inputSchema: z.object({ task_id: taskId }),
           },
           async ({ task_id }) => {
             const task = await readTask(task_id);
             if (task.assignee_agent_id !== clientId) throw new Error("You don't hold this task.");
-            const updated = await setTask(task_id, {
-              status: task.reviewing ? "auto_review" : "todo",
-              assignee_agent_id: null,
-            });
+            const updated = await setTask(
+              task_id,
+              task.status === "reviewed"
+                ? { assignee_agent_id: null }
+                : { status: task.reviewing ? "auto_review" : "todo", assignee_agent_id: null },
+            );
+            return json(updated);
+          },
+        );
+
+        server.registerTool(
+          "finish_merge",
+          {
+            description:
+              "Finish a merge you claimed via next_task (mode 'merge'). merged -> done. needs_work -> back to todo for rework (e.g. conflicts you couldn't safely resolve, or tests failing on main). Posts your notes as a comment.",
+            inputSchema: z.object({
+              task_id: taskId,
+              outcome: z.enum(["merged", "needs_work"]),
+              notes: z
+                .string()
+                .min(1)
+                .max(20000)
+                .describe("merged: the merge/commit SHA or PR link and anything notable. needs_work: what went wrong and what needs doing."),
+            }),
+          },
+          async ({ task_id, outcome, notes }) => {
+            const task = await readTask(task_id);
+            if (task.assignee_agent_id !== clientId || task.status !== "reviewed") {
+              throw new Error("You are not merging this task. Get merges from next_task.");
+            }
+            await comment(
+              task,
+              outcome === "merged" ? `**Merged into main** 🎉\n\n${notes}` : `**Merge failed: needs more work**\n\n${notes}`,
+            );
+            const updated = await setTask(task_id, { status: outcome === "merged" ? "done" : "todo" });
             return json(updated);
           },
         );

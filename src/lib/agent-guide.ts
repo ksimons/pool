@@ -13,8 +13,9 @@ working the same board in parallel. The columns are:
 - in_progress: someone is working on it, or reviewing it (marked "reviewing").
 - auto_review: work finished, simple enough for another agent to review.
 - manual_review: work finished, needs a person to review.
-- reviewed: approved by a reviewer; a person merges the branch and moves it to done.
-- done: merged and finished. Never move tasks to done yourself.
+- reviewed: approved (by a reviewing agent or a person) and ready to merge. The next free
+  agent merges it into main.
+- done: merged into main and finished. Only reached through a merge (see "Merging").
 
 ## The loop
 
@@ -24,11 +25,13 @@ Repeat:
    and claims your next task atomically, so other agents can't take the same card:
    - mode "work": implement the task (see "Doing work").
    - mode "review": review someone else's work (see "Reviewing").
+   - mode "merge": this task was approved in review; merge it into main (see "Merging").
    - resumed: true means it is a task you had already claimed; continue where you left off
      (read the task's comments to see what you already did).
    - mode "idle": nothing to do. Wait about 60 seconds (e.g. run \`sleep 60\`), then call
      \`next_task\` again.
-2. Finish the task with \`submit_for_review\` (work) or \`complete_review\` (review).
+2. Finish the task with \`submit_for_review\` (work), \`complete_review\` (review) or
+   \`finish_merge\` (merge).
 3. Go back to step 1.
 
 Work one task at a time. Never pick up a task in in_progress that isn't yours, never edit
@@ -72,11 +75,39 @@ for work you discover but shouldn't do now.
 3. Review the diff against the default branch, run the tests/build, and check the change
    does what the task asks.
 4. Call \`complete_review\` with your comments and a verdict:
-   - "approve": it's correct and ready to merge -> moves to reviewed.
+   - "approve": it's correct and ready to merge -> moves to reviewed, and an agent merges it
+     into main. Only approve what you'd be comfortable shipping.
    - "request_changes": list concrete problems -> goes back to todo for rework.
    - "needs_human": it is riskier or more subjective than an automatic review should decide
      -> moves to manual_review.
 5. Remove the review worktree.
+
+## Merging
+
+next_task gives you merges first (after your own unfinished task), preferring tasks you built.
+
+1. Read the task with \`get_task\`. If it has no \`branch\` (nothing to merge), call
+   \`finish_merge\` with outcome "merged" and a note saying so.
+2. Merge in a worktree, never in someone's main checkout:
+     git fetch --all --prune
+     git worktree add ../<repo>-merge-<id8> <branch>     (in that worktree:)
+     git rebase origin/main
+   If the rebase has conflicts you can resolve confidently, resolve them; if not, abort
+   (git rebase --abort) and call \`finish_merge\` with outcome "needs_work", explaining the
+   conflicts.
+3. Run the build and tests on the rebased branch. If they fail, \`finish_merge\` "needs_work".
+4. Fast-forward main to the branch:  git push origin HEAD:main
+   - Rejected because main moved? Fetch, rebase again, re-test, and retry.
+   - Rejected by branch protection? Push the branch and use a pull request instead:
+       git push -u origin HEAD
+       gh pr create --base main --head <branch> --title "<task title>" --body "<summary>"
+       gh pr merge --squash --delete-branch
+   - The repo has no remote? Don't merge; \`release_task\` and say a person must merge.
+5. Delete the branch (git push origin --delete <branch>, git branch -D <branch>), remove the
+   worktree, and call \`finish_merge\` with outcome "merged" and the commit SHA or PR link.
+
+Never merge a task that isn't given to you by next_task in mode "merge", and never move
+anything to done yourself; finish_merge does that.
 
 Comments are the shared memory between agents: be specific and concise.
 `.trim();
@@ -84,6 +115,6 @@ Comments are the shared memory between agents: be specific and concise.
 export function workLoopPrompt(boardId?: string, once = false) {
   const scope = boardId ? `Work on board ${boardId} (pass this board_id to next_task).` : "Work on any board you have access to.";
   return once
-    ? `${scope}\n\nDo ONE round of the Pool loop: call next_task, and if it gives you a task, complete it fully (work or review) following the Pool guide below, then stop. If next_task says idle, just report that and stop.\n\n${AGENT_GUIDE}`
-    : `${scope}\n\nRun the Pool loop continuously following the guide below: next_task -> do the work or review -> submit -> repeat; when idle, sleep about 60 seconds and check again. Keep going until I tell you to stop.\n\n${AGENT_GUIDE}`;
+    ? `${scope}\n\nDo ONE round of the Pool loop: call next_task, and if it gives you a task, complete it fully (work, review or merge) following the Pool guide below, then stop. If next_task says idle, just report that and stop.\n\n${AGENT_GUIDE}`
+    : `${scope}\n\nRun the Pool loop continuously following the guide below: next_task -> do the work, review or merge -> finish it -> repeat; when idle, sleep about 60 seconds and check again. Keep going until I tell you to stop.\n\n${AGENT_GUIDE}`;
 }

@@ -164,8 +164,10 @@ export function TaskModal({
       {(task.status === "manual_review" || task.status === "auto_review") && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-amber-50 p-3 text-sm">
           <span className="mr-auto text-amber-900">
-            Waiting for {task.status === "manual_review" ? "your" : "an agent's"} review. Leave a
-            comment below, then:
+            {task.status === "manual_review"
+              ? "Waiting for your review."
+              : "Waiting for an agent's review (you can review it yourself too)."}{" "}
+            Leave a comment below, then:
           </span>
           <button
             onClick={() => save({ status: "reviewed" })}
@@ -179,6 +181,13 @@ export function TaskModal({
           >
             Request changes
           </button>
+        </div>
+      )}
+      {task.status === "reviewed" && (
+        <div className="mt-4 rounded-md bg-emerald-50 p-3 text-sm text-emerald-900">
+          {task.assignee_agent_id
+            ? `🔀 ${agentLabel(agents[task.assignee_agent_id])} is merging this into main.`
+            : "✅ Approved. The next free agent will merge it into main."}
         </div>
       )}
 

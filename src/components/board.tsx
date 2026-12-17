@@ -277,8 +277,12 @@ function Card({
               task.reviewing ? "bg-amber-100 text-amber-800" : "bg-violet-100 text-violet-700"
             }`}
           >
-            {task.reviewing ? "🔍 reviewing" : "🤖 working"} · {agentLabel(assignee)}
+            {task.status === "reviewed" ? "🔀 merging" : task.reviewing ? "🔍 reviewing" : "🤖 working"} ·{" "}
+            {agentLabel(assignee)}
           </span>
+        )}
+        {task.status === "reviewed" && !task.assignee_agent_id && (
+          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">✅ ready to merge</span>
         )}
         {!task.assignee_agent_id && task.implemented_by_agent_id && task.status !== "done" && (
           <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-600">
