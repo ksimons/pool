@@ -31,6 +31,8 @@ export function Board({ boardId }: { boardId: string }) {
   const [showAccess, setShowAccess] = useState(false);
   const [error, setError] = useState("");
   const [live, setLive] = useState(false);
+  const [deletedId, setDeletedId] = useState<string | null>(null);
+  const hideUndo = useCallback(() => setDeletedId(null), []);
   const agentsRef = useRef(agents);
   useEffect(() => {
     agentsRef.current = agents;
@@ -40,6 +42,31 @@ export function Board({ boardId }: { boardId: string }) {
     const { data } = await supabase.from("agents").select("*");
     setAgents(Object.fromEntries((data ?? []).map((a) => [a.client_id, a])));
   }, [supabase]);
+
+  // Newest updated_at seen from the server; catch-up after a reconnect starts from here.
+  const lastSeen = useRef<number | null>(null);
+  const applyRows = useCallback((rows: Task[]) => {
+    for (const row of rows) {
+      const t = Date.parse(row.updated_at);
+      if (Number.isFinite(t)) lastSeen.current = Math.max(lastSeen.current ?? 0, t);
+    }
+    setTasks((prev) => mergeTasks(prev, rows));
+  }, []);
+
+  // Loads the board's tasks the first time, and afterwards only what changed since the newest
+  // change we saw. Realtime doesn't replay events missed while the socket was down, so this
+  // runs every time the channel (re)joins. Deletes are updates (deleted_at), so they show up too.
+  const syncTasks = useCallback(async () => {
+    let q = supabase.from("tasks").select("*").eq("board_id", boardId);
+    q =
+      lastSeen.current === null
+        ? q.is("deleted_at", null)
+        : // A minute of overlap covers writes from transactions that committed late.
+          q.gte("updated_at", new Date(lastSeen.current - 60_000).toISOString());
+    const { data, error } = await q;
+    if (error) setError(error.message);
+    else applyRows(data);
+  }, [supabase, boardId, applyRows]);
 
   useEffect(() => {
     supabase
@@ -53,15 +80,6 @@ export function Board({ boardId }: { boardId: string }) {
         setBoard(data);
       });
     supabase
-      .from("tasks")
-      .select("*")
-      .eq("board_id", boardId)
-      .order("position")
-      .then(({ data, error }) => {
-        if (error) setError(error.message);
-        setTasks(data ?? []);
-      });
-    supabase
       .from("agents")
       .select("*")
       .then(({ data }) => setAgents(Object.fromEntries((data ?? []).map((a) => [a.client_id, a]))));
@@ -70,36 +88,50 @@ export function Board({ boardId }: { boardId: string }) {
   // Live updates from anyone (people or agents) changing tasks on this board.
   useEffect(() => {
     let cancelled = false;
+    syncTasks(); // load now, even if the socket is slow to connect
     const channel = supabase.channel(`board:${boardId}`);
     channel.on(
       "postgres_changes",
       { event: "*", schema: "public", table: "tasks", filter: `board_id=eq.${boardId}` },
       (payload) => {
-        if (payload.eventType === "DELETE") {
-          setTasks((prev) => prev.filter((t) => t.id !== (payload.old as Partial<Task>).id));
-          return;
-        }
+        // Tasks are soft-deleted, so a delete arrives as an UPDATE with deleted_at set.
+        if (payload.eventType === "DELETE") return;
         const row = payload.new as Task;
-        setTasks((prev) => [...prev.filter((t) => t.id !== row.id), row]);
+        applyRows([row]);
         const agentIds = [row.updated_by_agent_id, row.assignee_agent_id, row.created_by_agent_id];
         if (agentIds.some((id) => id && !agentsRef.current[id])) loadAgents();
       },
     );
     supabase.realtime.setAuth().then(() => {
-      if (!cancelled) channel.subscribe((status) => setLive(status === "SUBSCRIBED"));
+      if (cancelled) return;
+      channel.subscribe((status) => {
+        setLive(status === "SUBSCRIBED");
+        // First join loads the board; every rejoin fetches what we missed.
+        if (status === "SUBSCRIBED") syncTasks();
+      });
     });
+    // A laptop waking up or a network coming back may not drop the socket visibly.
+    const onWake = () => {
+      if (document.visibilityState === "visible") syncTasks();
+    };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("online", onWake);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("online", onWake);
       supabase.removeChannel(channel);
     };
-  }, [supabase, boardId, loadAgents]);
+  }, [supabase, boardId, loadAgents, applyRows, syncTasks]);
 
   const byStatus = useMemo(() => {
     const groups = Object.fromEntries(STATUSES.map((s) => [s.id, [] as Task[]])) as Record<
       TaskStatus,
       Task[]
     >;
-    for (const t of [...tasks].sort((a, b) => a.position - b.position)) groups[t.status].push(t);
+    for (const t of [...tasks].sort((a, b) => a.position - b.position)) {
+      if (!t.deleted_at) groups[t.status].push(t);
+    }
     return groups;
   }, [tasks]);
 
@@ -129,11 +161,11 @@ export function Board({ boardId }: { boardId: string }) {
       .select()
       .single();
     if (error) return error.message;
-    setTasks((prev) => [...prev.filter((t) => t.id !== data.id), data]);
+    applyRows([data]);
     return null;
   }
 
-  const openTask = tasks.find((t) => t.id === openTaskId) ?? null;
+  const openTask = tasks.find((t) => t.id === openTaskId && !t.deleted_at) ?? null;
   const draggingTask = tasks.find((t) => t.id === draggingId) ?? null;
 
   return (
@@ -206,10 +238,21 @@ export function Board({ boardId }: { boardId: string }) {
           onAgentsChanged={loadAgents}
           onClose={() => setOpenTaskId(null)}
           onDeleted={(id) => {
-            setTasks((prev) => prev.filter((t) => t.id !== id));
             setOpenTaskId(null);
+            setDeletedId(id);
           }}
           onError={setError}
+        />
+      )}
+      {deletedId && (
+        <UndoDelete
+          key={deletedId}
+          onUndo={async () => {
+            setDeletedId(null);
+            const { error } = await supabase.from("tasks").update({ deleted_at: null }).eq("id", deletedId);
+            if (error) setError(error.message);
+          }}
+          onDone={hideUndo}
         />
       )}
       {showAccess && (
@@ -220,6 +263,33 @@ export function Board({ boardId }: { boardId: string }) {
           onClose={() => setShowAccess(false)}
         />
       )}
+    </div>
+  );
+}
+
+// Merges rows from the server into local state, keeping whichever copy of each task is newer.
+// Deleted tasks stay in state (hidden), so a late, older copy can't bring one back.
+function mergeTasks(prev: Task[], rows: Task[]) {
+  const byId = new Map(prev.map((t) => [t.id, t]));
+  for (const row of rows) {
+    const current = byId.get(row.id);
+    if (current && Date.parse(current.updated_at) > Date.parse(row.updated_at)) continue;
+    byId.set(row.id, row);
+  }
+  return [...byId.values()];
+}
+
+function UndoDelete({ onUndo, onDone }: { onUndo: () => void; onDone: () => void }) {
+  useEffect(() => {
+    const timer = setTimeout(onDone, 8000);
+    return () => clearTimeout(timer);
+  }, [onDone]);
+  return (
+    <div className="fixed bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-4 rounded-lg bg-zinc-900 px-4 py-2.5 text-sm text-white shadow-lg">
+      Task deleted.
+      <button onClick={onUndo} className="font-medium text-emerald-300 hover:underline">
+        Undo
+      </button>
     </div>
   );
 }

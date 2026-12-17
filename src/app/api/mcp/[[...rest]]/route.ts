@@ -52,7 +52,12 @@ const handle = pipeline(
     const myLabel = me.nickname || me.name;
 
     async function readTask(id: string) {
-      const { data, error } = await supabase.from("tasks").select("*").eq("id", id).maybeSingle();
+      const { data, error } = await supabase
+        .from("tasks")
+        .select("*")
+        .eq("id", id)
+        .is("deleted_at", null)
+        .maybeSingle();
       if (error) throw new Error(error.message);
       if (!data) throw new Error("Task not found or not shared with you.");
       return data;
@@ -70,6 +75,7 @@ const handle = pipeline(
         .from("tasks")
         .update(patch)
         .eq("id", id)
+        .is("deleted_at", null)
         .select()
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -260,6 +266,7 @@ const handle = pipeline(
             let q = supabase
               .from("tasks")
               .select("id, board_id, title, status, reviewing, assignee_agent_id, implemented_by_agent_id, branch, updated_at")
+              .is("deleted_at", null)
               .order("status")
               .order("position");
             if (board_id) q = q.eq("board_id", board_id);

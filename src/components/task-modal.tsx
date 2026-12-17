@@ -36,12 +36,21 @@ export function TaskModal({
 
 
   useEffect(() => {
-    supabase
-      .from("task_comments")
-      .select("*")
-      .eq("task_id", task.id)
-      .order("created_at")
-      .then(({ data }) => setComments(data ?? []));
+    // Loads comments, merging with any that arrived live. Runs again when the channel rejoins,
+    // since Realtime doesn't replay what was missed while disconnected.
+    const loadComments = () =>
+      supabase
+        .from("task_comments")
+        .select("*")
+        .eq("task_id", task.id)
+        .order("created_at")
+        .then(({ data }) =>
+          setComments((prev) => {
+            const byId = new Map([...prev, ...(data ?? [])].map((c) => [c.id, c]));
+            return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+          }),
+        );
+    loadComments();
     supabase
       .rpc("board_member_list", { p_board_id: task.board_id })
       .then(({ data }) => setEmails(Object.fromEntries((data ?? []).map((m) => [m.user_id, m.email]))));
@@ -61,7 +70,15 @@ export function TaskModal({
         if (row.author_agent_id) onAgentsChanged();
       },
     );
-    supabase.realtime.setAuth().then(() => !cancelled && channel.subscribe());
+    let joined = false;
+    supabase.realtime.setAuth().then(() => {
+      if (cancelled) return;
+      channel.subscribe((status) => {
+        if (status !== "SUBSCRIBED") return;
+        if (joined) loadComments();
+        joined = true;
+      });
+    });
     return () => {
       cancelled = true;
       supabase.removeChannel(channel);
@@ -95,9 +112,12 @@ export function TaskModal({
     onAgentsChanged();
   }
 
+  // Soft delete: the server stamps the time, every open board hides it, and the board offers Undo.
   async function remove() {
-    if (!confirm("Delete this task?")) return;
-    const { error } = await supabase.from("tasks").delete().eq("id", task.id);
+    const { error } = await supabase
+      .from("tasks")
+      .update({ deleted_at: new Date().toISOString() })
+      .eq("id", task.id);
     if (error) return onError(error.message);
     onDeleted(task.id);
   }
