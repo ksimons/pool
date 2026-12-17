@@ -30,9 +30,11 @@ export function TaskModal({
   const description = descriptionDraft ?? task.description;
   const [comments, setComments] = useState<Comment[]>([]);
   const [body, setBody] = useState("");
+  const [sending, setSending] = useState(false);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [taskGrants, setTaskGrants] = useState<string[]>([]);
   const { myAgents } = useMyAgents();
+  const inReview = task.status === "manual_review" || task.status === "auto_review";
 
 
   useEffect(() => {
@@ -73,17 +75,38 @@ export function TaskModal({
     if (error) onError(error.message);
   }
 
-  async function addComment(e: React.FormEvent) {
-    e.preventDefault();
-    if (!body.trim()) return;
+  // Posts whatever is in the comment box. Returns false if it could not be posted.
+  async function postComment() {
+    if (!body.trim()) return true;
     const { data, error } = await supabase
       .from("task_comments")
       .insert({ task_id: task.id, board_id: task.board_id, body: body.trim() })
       .select()
       .single();
-    if (error) return onError(error.message);
+    if (error) {
+      onError(error.message);
+      return false;
+    }
     setComments((prev) => (prev.some((c) => c.id === data.id) ? prev : [...prev, data]));
     setBody("");
+    return true;
+  }
+
+  async function addComment(e: React.FormEvent) {
+    e.preventDefault();
+    if (sending) return;
+    setSending(true);
+    await postComment();
+    setSending(false);
+  }
+
+  // Approve or request changes: the comment (if any) goes first, so the verdict never lands
+  // without its explanation.
+  async function review(status: TaskStatus) {
+    if (sending) return;
+    setSending(true);
+    if (await postComment()) await save({ status });
+    setSending(false);
   }
 
   async function toggleTaskGrant(clientId: string, on: boolean) {
@@ -162,26 +185,12 @@ export function TaskModal({
         </span>
       </div>
 
-      {(task.status === "manual_review" || task.status === "auto_review") && (
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-amber-50 p-3 text-sm">
-          <span className="mr-auto text-amber-900">
-            {task.status === "manual_review"
-              ? "Waiting for your review."
-              : "Waiting for an agent's review (you can review it yourself too)."}{" "}
-            Leave a comment below, then:
-          </span>
-          <button
-            onClick={() => save({ status: "reviewed" })}
-            className="rounded-md bg-emerald-600 px-3 py-1 font-medium text-white"
-          >
-            Approve
-          </button>
-          <button
-            onClick={() => save({ status: "todo" })}
-            className="rounded-md border border-zinc-300 bg-white px-3 py-1 font-medium"
-          >
-            Request changes
-          </button>
+      {inReview && (
+        <div className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+          {task.status === "manual_review"
+            ? "Waiting for your review."
+            : "Waiting for an agent's review (you can review it yourself too)."}{" "}
+          Approve or request changes below the comments.
         </div>
       )}
       {task.status === "reviewed" && (
@@ -244,15 +253,44 @@ export function TaskModal({
           </li>
         ))}
       </ul>
-      <form onSubmit={addComment} className="mt-3 flex items-end gap-2">
+      <form onSubmit={addComment} className="mt-3">
         <AutoGrowTextarea
           aria-label="Comment"
           value={body}
           onChange={(e) => setBody(e.target.value)}
           placeholder="Write a comment…"
-          className="min-w-0 flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+          className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-500"
         />
-        <button className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white">Send</button>
+        {/* Verdicts on the left, plain comment on the right. Approve and Request changes
+            also post whatever is in the comment box. */}
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          {inReview && (
+            <>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => review("reviewed")}
+                className="rounded-md bg-emerald-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => review("todo")}
+                className="rounded-md border border-zinc-300 bg-white px-4 py-2 font-medium disabled:opacity-50"
+              >
+                Request changes
+              </button>
+            </>
+          )}
+          <button
+            disabled={sending || !body.trim()}
+            className="ml-auto rounded-md bg-zinc-900 px-4 py-2 font-medium text-white disabled:opacity-50"
+          >
+            Send
+          </button>
+        </div>
       </form>
 
       <div className="mt-6 border-t border-zinc-100 pt-4 text-right">
