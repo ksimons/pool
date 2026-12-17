@@ -287,7 +287,7 @@ export type Database = {
           implemented_by_user_id?: string | null
           position?: number
           reviewing?: boolean
-          status?: Database["public"]["Enums"]["task_status"]
+          status: Database["public"]["Enums"]["task_status"]
           title: string
           updated_at?: string
           updated_by_agent_id?: string | null
@@ -402,6 +402,7 @@ export type Database = {
     }
     Enums: {
       task_status:
+        | "draft"
         | "todo"
         | "in_progress"
         | "auto_review"
@@ -539,6 +540,7 @@ export const Constants = {
   public: {
     Enums: {
       task_status: [
+        "draft",
         "todo",
         "in_progress",
         "auto_review",

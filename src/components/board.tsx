@@ -314,7 +314,7 @@ function NewTaskForm({
           onChange={(e) => setTitle(e.target.value)}
           readOnly={saving}
           maxLength={500}
-          placeholder="+ Add a task"
+          placeholder={status === "draft" ? "+ Add a draft" : "+ Add a task"}
           className="w-full rounded-md border border-zinc-300 bg-white/40 px-2 py-1.5 text-sm outline-none transition placeholder:text-zinc-500 focus:border-zinc-500 focus:bg-white focus:shadow-sm focus:ring-2 focus:ring-zinc-300"
         />
         {failure}

@@ -342,7 +342,7 @@ const handle = pipeline(
           async ({ board_id, title, description }) => {
             const { data, error } = await supabase
               .from("tasks")
-              .insert({ board_id, title, description: description ?? "" })
+              .insert({ board_id, status: "todo", title, description: description ?? "" })
               .select()
               .single();
             if (error) throw new Error(error.message);
