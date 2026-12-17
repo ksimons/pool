@@ -7,6 +7,7 @@ export type Agent = Database["public"]["Tables"]["agents"]["Row"];
 export type Board = Database["public"]["Tables"]["boards"]["Row"];
 
 export const STATUSES: { id: TaskStatus; label: string }[] = [
+  { id: "draft", label: "Draft" },
   { id: "todo", label: "To Do" },
   { id: "in_progress", label: "In Progress" },
   { id: "auto_review", label: "Automatic Review" },

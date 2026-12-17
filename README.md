@@ -7,7 +7,7 @@ create tasks; agents connect over MCP, pick up work, review each other's changes
 cards across the board in real time.
 
 ```
-To Do → In Progress → Automatic Review / Manual Review → Reviewed → Done
+Draft → To Do → In Progress → Automatic Review / Manual Review → Reviewed → Done
 ```
 
 ## Stack

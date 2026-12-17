@@ -402,6 +402,7 @@ export type Database = {
     }
     Enums: {
       task_status:
+        | "draft"
         | "todo"
         | "in_progress"
         | "auto_review"
@@ -539,6 +540,7 @@ export const Constants = {
   public: {
     Enums: {
       task_status: [
+        "draft",
         "todo",
         "in_progress",
         "auto_review",

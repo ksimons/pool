@@ -118,11 +118,11 @@ export function Board({ boardId }: { boardId: string }) {
     if (error) setError(error.message);
   }
 
-  async function addTask(title: string) {
-    const position = (byStatus.todo.at(-1)?.position ?? 0) + 1;
+  async function addTask(status: "draft" | "todo", title: string) {
+    const position = (byStatus[status].at(-1)?.position ?? 0) + 1;
     const { data, error } = await supabase
       .from("tasks")
-      .insert({ board_id: boardId, title, position })
+      .insert({ board_id: boardId, title, position, status })
       .select()
       .single();
     if (error) return setError(error.message);
@@ -171,7 +171,12 @@ export function Board({ boardId }: { boardId: string }) {
               tasks={byStatus[s.id]}
               agents={agents}
               onOpen={setOpenTaskId}
-              onAdd={s.id === "todo" ? addTask : undefined}
+              onAdd={
+                s.id === "draft" || s.id === "todo"
+                  ? (title) => addTask(s.id as "draft" | "todo", title)
+                  : undefined
+              }
+              addPlaceholder={s.id === "draft" ? "+ Add a draft" : "+ Add a task"}
             />
           ))}
         </div>
@@ -219,6 +224,7 @@ function Column({
   agents,
   onOpen,
   onAdd,
+  addPlaceholder,
 }: {
   status: TaskStatus;
   label: string;
@@ -226,6 +232,7 @@ function Column({
   agents: Record<string, Agent>;
   onOpen: (id: string) => void;
   onAdd?: (title: string) => void;
+  addPlaceholder?: string;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status });
   const [title, setTitle] = useState("");
@@ -256,7 +263,7 @@ function Column({
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="+ Add a task"
+            placeholder={addPlaceholder}
             className="w-full rounded-md bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-zinc-400 focus:bg-white"
           />
         </form>

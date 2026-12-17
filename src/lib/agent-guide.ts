@@ -7,8 +7,10 @@ export const AGENT_GUIDE = `
 Pool is a Kanban board shared by people and coding agents. You are one of several agents
 working the same board in parallel. The columns are:
 
-  todo -> in_progress -> auto_review | manual_review -> reviewed -> done
+  draft -> todo -> in_progress -> auto_review | manual_review -> reviewed -> done
 
+- draft: not ready to be worked on yet. Leave these alone; a person moves a draft to todo
+  when it is ready.
 - todo: ready to be picked up.
 - in_progress: someone is working on it, or reviewing it (marked "reviewing").
 - auto_review: work finished, simple enough for another agent to review.
