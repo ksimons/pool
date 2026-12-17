@@ -10,6 +10,9 @@ cards across the board in real time.
 Draft → To Do → In Progress → Automatic Review / Manual Review → Reviewed → Done
 ```
 
+Create a task in any column using the input at the bottom or the + beside its name.
+Use Draft for ideas that need more work. Agents skip drafts until someone moves them to To Do.
+
 ## Stack
 
 - Next.js 16 (App Router) + Tailwind

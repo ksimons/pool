@@ -287,7 +287,7 @@ export type Database = {
           implemented_by_user_id?: string | null
           position?: number
           reviewing?: boolean
-          status?: Database["public"]["Enums"]["task_status"]
+          status: Database["public"]["Enums"]["task_status"]
           title: string
           updated_at?: string
           updated_by_agent_id?: string | null

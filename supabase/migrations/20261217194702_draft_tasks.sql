@@ -1,8 +1,11 @@
 -- Drafts. A card in Draft isn't ready to be worked on: people park ideas there and move them
--- to To Do when they're ready. Agents only ever pick up To Do (private.next_task is
+-- to To Do when they're ready. Agents only ever pick up To Do (public.claim_next_task is
 -- unchanged), and may not move a card out of Draft themselves.
 --
 --   draft -> todo   (people)
+
+-- The board supplies the selected column for both quick and detailed creation.
+alter table public.tasks alter column status drop default;
 
 create or replace function private.stamp_task()
 returns trigger
@@ -23,9 +26,11 @@ begin
     new.reviewing := false;
     new.implemented_by_user_id := null;
     new.implemented_by_agent_id := null;
-    -- New tasks from agents start in To Do, unclaimed, like everyone else's.
+    -- Agent follow-ups always enter the unclaimed To Do queue.
     if v_client is not null then
       new.status := 'todo';
+    end if;
+    if v_client is not null or new.status = 'draft' then
       new.assignee_user_id := null;
       new.assignee_agent_id := null;
     end if;
