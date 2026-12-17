@@ -13,8 +13,9 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { createClient } from "@/lib/supabase/client";
-import { STATUSES, agentLabel, type Agent, type Board as BoardRow, type Task, type TaskStatus } from "@/lib/kanban";
+import { STATUSES, agentLabel, statusLabel, type Agent, type Board as BoardRow, type Task, type TaskStatus } from "@/lib/kanban";
 import { Header } from "./header";
+import { Modal } from "./modal";
 import { TaskModal } from "./task-modal";
 import { AccessPanel } from "./access-panel";
 
@@ -25,6 +26,7 @@ export function Board({ boardId }: { boardId: string }) {
   const [agents, setAgents] = useState<Record<string, Agent>>({});
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [newTaskStatus, setNewTaskStatus] = useState<TaskStatus | null>(null);
   const [showAccess, setShowAccess] = useState(false);
   const [error, setError] = useState("");
   const [live, setLive] = useState(false);
@@ -118,15 +120,16 @@ export function Board({ boardId }: { boardId: string }) {
     if (error) setError(error.message);
   }
 
-  async function addTask(title: string) {
-    const position = (byStatus.todo.at(-1)?.position ?? 0) + 1;
+  async function addTask(status: TaskStatus, title: string, description: string) {
+    const position = (byStatus[status].at(-1)?.position ?? 0) + 1;
     const { data, error } = await supabase
       .from("tasks")
-      .insert({ board_id: boardId, title, position })
+      .insert({ board_id: boardId, status, title, description, position })
       .select()
       .single();
-    if (error) return setError(error.message);
+    if (error) return error.message;
     setTasks((prev) => [...prev.filter((t) => t.id !== data.id), data]);
+    return null;
   }
 
   const openTask = tasks.find((t) => t.id === openTaskId) ?? null;
@@ -171,7 +174,8 @@ export function Board({ boardId }: { boardId: string }) {
               tasks={byStatus[s.id]}
               agents={agents}
               onOpen={setOpenTaskId}
-              onAdd={s.id === "todo" ? addTask : undefined}
+              onAdd={addTask}
+              onNew={setNewTaskStatus}
             />
           ))}
         </div>
@@ -187,6 +191,13 @@ export function Board({ boardId }: { boardId: string }) {
           )}
         </DragOverlay>
       </DndContext>
+      {newTaskStatus && (
+        <NewTaskForm
+          initialStatus={newTaskStatus}
+          onAdd={addTask}
+          onClose={() => setNewTaskStatus(null)}
+        />
+      )}
       {openTask && (
         <TaskModal
           task={openTask}
@@ -212,6 +223,8 @@ export function Board({ boardId }: { boardId: string }) {
   );
 }
 
+type AddTask = (status: TaskStatus, title: string, description: string) => Promise<string | null>;
+
 function Column({
   status,
   label,
@@ -219,49 +232,150 @@ function Column({
   agents,
   onOpen,
   onAdd,
+  onNew,
 }: {
   status: TaskStatus;
   label: string;
   tasks: Task[];
   agents: Record<string, Agent>;
   onOpen: (id: string) => void;
-  onAdd?: (title: string) => void;
+  onAdd: AddTask;
+  onNew: (status: TaskStatus) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status });
-  const [title, setTitle] = useState("");
 
   return (
     <section
       ref={setNodeRef}
       className={`flex w-72 shrink-0 flex-col rounded-xl p-3 ${isOver ? "bg-zinc-200" : "bg-zinc-100"}`}
     >
-      <h2 className="mb-3 flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-        {label}
-        <span className="font-normal">{tasks.length}</span>
-      </h2>
+      <div className="mb-2 flex items-center gap-1 px-1 text-xs text-zinc-500">
+        <h2 className="font-semibold uppercase tracking-wide">{label}</h2>
+        <button
+          type="button"
+          aria-label={`Create task in ${label}`}
+          aria-haspopup="dialog"
+          onClick={() => onNew(status)}
+          className="grid size-6 place-items-center rounded-md hover:bg-zinc-200 hover:text-zinc-900 focus-visible:outline-2"
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </button>
+        <span className="ml-auto">{tasks.length}</span>
+      </div>
       <div className="flex flex-1 flex-col gap-2 overflow-y-auto">
         {tasks.map((t) => (
           <Card key={t.id} task={t} agents={agents} onOpen={onOpen} />
         ))}
       </div>
-      {onAdd && (
-        <form
-          className="mt-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (title.trim()) onAdd(title.trim());
-            setTitle("");
-          }}
-        >
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="+ Add a task"
-            className="w-full rounded-md bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-zinc-400 focus:bg-white"
-          />
-        </form>
-      )}
+      <NewTaskForm initialStatus={status} onAdd={onAdd} />
     </section>
+  );
+}
+
+function NewTaskForm({
+  initialStatus,
+  onAdd,
+  onClose,
+}: {
+  initialStatus: TaskStatus;
+  onAdd: AddTask;
+  onClose?: () => void;
+}) {
+  const [status, setStatus] = useState(initialStatus);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (saving || !title.trim()) return;
+    setSaving(true);
+    setError(null);
+    const message = await onAdd(status, title.trim(), description);
+    setSaving(false);
+    if (message) return setError(message);
+    setTitle("");
+    onClose?.();
+  }
+
+  const failure = error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>;
+
+  if (!onClose) {
+    return (
+      <form className="mt-2" onSubmit={submit}>
+        <input
+          aria-label={`Quick add to ${statusLabel(status)}`}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          readOnly={saving}
+          maxLength={500}
+          placeholder="+ Add a task"
+          className="w-full rounded-md border border-zinc-300 bg-white/40 px-2 py-1.5 text-sm outline-none transition placeholder:text-zinc-500 focus:border-zinc-500 focus:bg-white focus:shadow-sm focus:ring-2 focus:ring-zinc-300"
+        />
+        {failure}
+      </form>
+    );
+  }
+
+  function close() {
+    if (!saving) onClose?.();
+  }
+
+  return (
+    <Modal onClose={close} wide>
+      <form role="dialog" aria-modal="true" aria-label="New task" onSubmit={submit}>
+        <fieldset disabled={saving}>
+          <div className="flex items-center gap-3">
+            <input
+              autoFocus
+              required
+              aria-label="Task title"
+              placeholder="Task title"
+              maxLength={500}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="min-w-0 flex-1 rounded-md px-1 py-1 text-lg font-semibold outline-none focus:bg-zinc-50"
+            />
+            <button type="button" onClick={close} className="text-zinc-400 hover:text-zinc-700" aria-label="Close">
+              ✕
+            </button>
+          </div>
+          <select
+            aria-label="Status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as TaskStatus)}
+            className="mt-3 rounded-md border border-zinc-300 px-2 py-1 text-sm"
+          >
+            {STATUSES.map((s) => (
+              <option key={s.id} value={s.id}>{s.label}</option>
+            ))}
+          </select>
+          <textarea
+            aria-label="Description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Add a description…"
+            rows={5}
+            className="mt-4 w-full rounded-md border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400"
+          />
+          {failure}
+          <div className="mt-4 flex justify-end gap-3 text-sm">
+            <button type="button" onClick={close} className="px-3 py-2 text-zinc-600 hover:text-zinc-900">
+              Cancel
+            </button>
+            <button
+              disabled={!title.trim()}
+              className="rounded-md bg-zinc-900 px-4 py-2 font-medium text-white disabled:opacity-50"
+            >
+              {saving ? "Creating…" : "Create task"}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </Modal>
   );
 }
 
