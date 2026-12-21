@@ -16,6 +16,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { STATUSES, agentLabel, statusLabel, type Agent, type Board as BoardRow, type Task, type TaskStatus } from "@/lib/kanban";
 import { Header } from "./header";
+import { StatusSelect } from "./status-select";
 import { Modal } from "./modal";
 import { TaskModal } from "./task-modal";
 import { AccessPanel } from "./access-panel";
@@ -415,16 +416,9 @@ function NewTaskForm({
               ✕
             </button>
           </div>
-          <select
-            aria-label="Status"
-            value={status}
-            onChange={(e) => setStatus(e.target.value as TaskStatus)}
-            className="mt-3 rounded-md border border-zinc-300 px-2 py-1 text-sm"
-          >
-            {STATUSES.map((s) => (
-              <option key={s.id} value={s.id}>{s.label}</option>
-            ))}
-          </select>
+          <div className="mt-3">
+            <StatusSelect value={status} onChange={setStatus} />
+          </div>
           <textarea
             aria-label="Description"
             value={description}

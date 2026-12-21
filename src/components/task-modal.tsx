@@ -3,7 +3,8 @@
 import { AutoGrowTextarea } from "./auto-grow-textarea";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { STATUSES, agentLabel, shortId, type Agent, type Comment, type Task, type TaskStatus } from "@/lib/kanban";
+import { agentLabel, shortId, type Agent, type Comment, type Task, type TaskStatus } from "@/lib/kanban";
+import { StatusSelect } from "./status-select";
 import { Modal } from "./modal";
 import { useMyAgents } from "./use-my-agents";
 
@@ -169,17 +170,7 @@ export function TaskModal({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-        <select
-          value={task.status}
-          onChange={(e) => save({ status: e.target.value as TaskStatus })}
-          className="rounded-md border border-zinc-300 px-2 py-1"
-        >
-          {STATUSES.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+        <StatusSelect value={task.status} onChange={(status) => save({ status })} />
         <span className="text-zinc-500">
           {task.reviewing ? "Reviewer" : "Assignee"}:{" "}
           {task.assignee_agent_id ? (
