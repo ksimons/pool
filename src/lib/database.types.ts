@@ -198,6 +198,55 @@ export type Database = {
           },
         ]
       }
+      task_attachments: {
+        Row: {
+          comment_id: string | null
+          content_type: string
+          created_at: string
+          filename: string
+          id: string
+          object_path: string
+          size_bytes: number
+          task_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          comment_id?: string | null
+          content_type: string
+          created_at?: string
+          filename: string
+          id: string
+          object_path: string
+          size_bytes: number
+          task_id: string
+        }
+        Update: {
+          comment_id?: string | null
+          content_type?: string
+          created_at?: string
+          filename?: string
+          id?: string
+          object_path?: string
+          size_bytes?: number
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "task_attachments_comment_id_fkey"
+            columns: ["comment_id"]
+            isOneToOne: false
+            referencedRelation: "task_comments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "task_attachments_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       task_comments: {
         Row: {
           author_agent_id: string | null
@@ -366,6 +415,25 @@ export type Database = {
         Args: { p_board_id: string; p_email: string }
         Returns: undefined
       }
+      attach_files: {
+        Args: { p_comment_id?: string; p_files: Json; p_task_id: string }
+        Returns: {
+          comment_id: string | null
+          content_type: string
+          created_at: string
+          filename: string
+          id: string
+          object_path: string
+          size_bytes: number
+          task_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "task_attachments"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       board_member_list: {
         Args: { p_board_id: string }
         Returns: {
@@ -375,6 +443,63 @@ export type Database = {
         }[]
       }
       claim_next_task: { Args: { p_board_id?: string }; Returns: Json }
+      comment_with_files: {
+        Args: { p_body: string; p_files: Json; p_task_id: string }
+        Returns: {
+          author_agent_id: string | null
+          author_user_id: string | null
+          board_id: string
+          body: string
+          created_at: string
+          id: string
+          task_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "task_comments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      create_task_with_files: {
+        Args: {
+          p_board_id: string
+          p_description: string
+          p_files: Json
+          p_id: string
+          p_position: number
+          p_status: Database["public"]["Enums"]["task_status"]
+          p_title: string
+        }
+        Returns: {
+          assignee_agent_id: string | null
+          assignee_user_id: string | null
+          board_id: string
+          branch: string | null
+          created_at: string
+          created_by_agent_id: string | null
+          created_by_user_id: string | null
+          deleted_at: string | null
+          deleted_by_user_id: string | null
+          description: string
+          id: string
+          implemented_by_agent_id: string | null
+          implemented_by_user_id: string | null
+          position: number
+          reviewing: boolean
+          status: Database["public"]["Enums"]["task_status"]
+          title: string
+          updated_at: string
+          updated_by_agent_id: string | null
+          updated_by_user_id: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "tasks"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       register_agent: {
         Args: Record<PropertyKey, never>
         Returns: {

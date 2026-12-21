@@ -1,7 +1,9 @@
 "use client";
 
+import { AttachmentField, AttachmentList } from "./attachments";
+import { withUploads, type Attachment } from "@/lib/attachments";
 import { AutoGrowTextarea } from "./auto-grow-textarea";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { STATUSES, agentLabel, shortId, type Agent, type Comment, type Task, type TaskStatus } from "@/lib/kanban";
 import { Modal } from "./modal";
@@ -30,10 +32,30 @@ export function TaskModal({
   const description = descriptionDraft ?? task.description;
   const [comments, setComments] = useState<Comment[]>([]);
   const [body, setBody] = useState("");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [descriptionFiles, setDescriptionFiles] = useState<File[]>([]);
+  const [commentFiles, setCommentFiles] = useState<File[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [descriptionError, setDescriptionError] = useState("");
+  const [commentError, setCommentError] = useState("");
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [taskGrants, setTaskGrants] = useState<string[]>([]);
   const { myAgents } = useMyAgents();
 
+  const mergeFiles = useCallback((rows: Attachment[]) => {
+    setAttachments((prev) => {
+      const known = new Set(prev.map((file) => file.id));
+      return [...prev, ...rows.filter((file) => !known.has(file.id))];
+    });
+  }, []);
+
+  const loadFiles = useCallback(() =>
+    supabase.from("task_attachments").select("*").eq("task_id", task.id).order("created_at")
+      .then(({ data, error }) => {
+        if (error) return onError(error.message);
+        mergeFiles(data);
+      }), [mergeFiles, onError, supabase, task.id]);
 
   useEffect(() => {
     // Loads comments, merging with any that arrived live. Runs again when the channel rejoins,
@@ -51,6 +73,7 @@ export function TaskModal({
           }),
         );
     loadComments();
+    void loadFiles();
     supabase
       .rpc("board_member_list", { p_board_id: task.board_id })
       .then(({ data }) => setEmails(Object.fromEntries((data ?? []).map((m) => [m.user_id, m.email]))));
@@ -70,12 +93,18 @@ export function TaskModal({
         if (row.author_agent_id) onAgentsChanged();
       },
     );
+    channel.on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "task_attachments", filter: `task_id=eq.${task.id}` },
+      (payload) => mergeFiles([payload.new as Attachment]),
+    );
     let joined = false;
     supabase.realtime.setAuth().then(() => {
       if (cancelled) return;
       channel.subscribe((status) => {
         if (status !== "SUBSCRIBED") return;
         if (joined) loadComments();
+        void loadFiles();
         joined = true;
       });
     });
@@ -83,24 +112,60 @@ export function TaskModal({
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [supabase, task.id, task.board_id, onAgentsChanged]);
+  }, [supabase, task.id, task.board_id, onAgentsChanged, loadFiles, mergeFiles]);
 
   async function save(patch: Partial<Pick<Task, "title" | "description" | "status" | "assignee_agent_id">>) {
     const { error } = await supabase.from("tasks").update(patch).eq("id", task.id);
     if (error) onError(error.message);
   }
 
+  async function attachDescription(files: File[]) {
+    if (uploading) return;
+    setDescriptionFiles(files);
+    setDescriptionError("");
+    setUploading(true);
+    try {
+      const rows = await withUploads(supabase, task, files, (refs) =>
+        supabase.rpc("attach_files", { p_task_id: task.id, p_files: refs }),
+      );
+      mergeFiles(rows);
+      setDescriptionFiles([]);
+    } catch (error) {
+      setDescriptionError(error instanceof Error ? error.message : "Unable to upload files.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function addComment(e: React.FormEvent) {
     e.preventDefault();
-    if (!body.trim()) return;
-    const { data, error } = await supabase
-      .from("task_comments")
-      .insert({ task_id: task.id, board_id: task.board_id, body: body.trim() })
-      .select()
-      .single();
-    if (error) return onError(error.message);
-    setComments((prev) => (prev.some((c) => c.id === data.id) ? prev : [...prev, data]));
-    setBody("");
+    if (sending || (!body.trim() && !commentFiles.length)) return;
+    setSending(true);
+    setCommentError("");
+    try {
+      let row: Comment;
+      if (commentFiles.length) {
+        row = await withUploads(supabase, task, commentFiles, (refs) =>
+          supabase.rpc("comment_with_files", { p_task_id: task.id, p_body: body.trim(), p_files: refs }),
+        );
+        setCommentFiles([]);
+        void loadFiles();
+      } else {
+        const { data, error } = await supabase
+          .from("task_comments")
+          .insert({ task_id: task.id, board_id: task.board_id, body: body.trim() })
+          .select()
+          .single();
+        if (error) throw new Error(error.message);
+        row = data;
+      }
+      setComments((prev) => (prev.some((c) => c.id === row.id) ? prev : [...prev, row]));
+      setBody((current) => current === body ? "" : current);
+    } catch (error) {
+      setCommentError(error instanceof Error ? error.message : "Unable to post comment.");
+    } finally {
+      setSending(false);
+    }
   }
 
   async function toggleTaskGrant(clientId: string, on: boolean) {
@@ -212,17 +277,40 @@ export function TaskModal({
         </div>
       )}
 
-      <textarea
-        value={description}
-        onChange={(e) => setDescriptionDraft(e.target.value)}
-        onBlur={() => {
-          if (description !== task.description) save({ description });
-          setDescriptionDraft(null);
-        }}
-        placeholder="Add a description…"
-        rows={5}
-        className="mt-4 w-full rounded-md border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400"
-      />
+      <div className="mt-4">
+        <AttachmentField
+          label="description"
+          files={descriptionFiles}
+          saved={attachments.filter((a) => !a.comment_id)}
+          busy={uploading}
+          onFiles={(files) => {
+            if (files.length > descriptionFiles.length) void attachDescription(files);
+            else {
+              setDescriptionFiles(files);
+              if (!files.length) setDescriptionError("");
+            }
+          }}
+        >
+          <textarea
+            aria-label="Description"
+            value={description}
+            onChange={(e) => setDescriptionDraft(e.target.value)}
+            onBlur={() => {
+              if (description !== task.description) save({ description });
+              setDescriptionDraft(null);
+            }}
+            placeholder="Add a description…"
+            rows={5}
+            className="block w-full bg-transparent p-1 text-sm outline-none"
+          />
+        </AttachmentField>
+        {descriptionError && (
+          <p role="alert" className="mt-1 text-sm text-red-600">
+            {descriptionError}{" "}
+            <button className="underline" onClick={() => attachDescription(descriptionFiles)}>Retry</button>
+          </p>
+        )}
+      </div>
 
       <details className="mt-3 text-sm">
         <summary className="cursor-pointer text-zinc-600">
@@ -261,19 +349,26 @@ export function TaskModal({
               {who(c.author_user_id, c.author_agent_id)} · {new Date(c.created_at).toLocaleString()}
             </div>
             <div className="whitespace-pre-wrap">{c.body}</div>
+            <AttachmentList files={attachments.filter((a) => a.comment_id === c.id)} />
           </li>
         ))}
       </ul>
       <form onSubmit={addComment} className="mt-3 flex items-end gap-2">
-        <AutoGrowTextarea
-          aria-label="Comment"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder="Write a comment…"
-          className="min-w-0 flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-500"
-        />
-        <button className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white">Send</button>
+        <AttachmentField label="comment" files={commentFiles} onFiles={setCommentFiles} busy={sending}>
+          <AutoGrowTextarea
+            aria-label="Comment"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder="Write a comment…"
+            className="w-full bg-transparent px-1 py-0.5 text-sm outline-none"
+          />
+        </AttachmentField>
+        <button disabled={sending || (!body.trim() && !commentFiles.length)}
+          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+          Send
+        </button>
       </form>
+      {commentError && <p role="alert" className="mt-1 text-sm text-red-600">{commentError}</p>}
 
       <div className="mt-6 border-t border-zinc-100 pt-4 text-right">
         <button onClick={remove} className="text-xs text-red-600 hover:underline">

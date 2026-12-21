@@ -1,5 +1,7 @@
 "use client";
 
+import { AttachmentField } from "./attachments";
+import { withUploads } from "@/lib/attachments";
 import { AutoGrowTextarea } from "./auto-grow-textarea";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -153,15 +155,30 @@ export function Board({ boardId }: { boardId: string }) {
     if (error) setError(error.message);
   }
 
-  async function addTask(status: TaskStatus, title: string, description: string) {
+  async function addTask(status: TaskStatus, title: string, description: string, files: File[]) {
     const position = (byStatus[status].at(-1)?.position ?? 0) + 1;
-    const { data, error } = await supabase
-      .from("tasks")
-      .insert({ board_id: boardId, status, title, description, position })
-      .select()
-      .single();
-    if (error) return error.message;
-    applyRows([data]);
+    try {
+      if (files.length) {
+        const id = crypto.randomUUID();
+        const task = await withUploads(supabase, { board_id: boardId, id }, files, (refs) =>
+          supabase.rpc("create_task_with_files", {
+            p_id: id, p_board_id: boardId, p_title: title, p_description: description,
+            p_status: status, p_position: position, p_files: refs,
+          }),
+        );
+        applyRows([task]);
+      } else {
+        const { data, error } = await supabase
+          .from("tasks")
+          .insert({ board_id: boardId, status, title, description, position })
+          .select()
+          .single();
+        if (error) return error.message;
+        applyRows([data]);
+      }
+    } catch (error) {
+      return error instanceof Error ? error.message : "Unable to attach files.";
+    }
     return null;
   }
 
@@ -294,7 +311,7 @@ function UndoDelete({ onUndo, onDone }: { onUndo: () => void; onDone: () => void
   );
 }
 
-type AddTask = (status: TaskStatus, title: string, description: string) => Promise<string | null>;
+type AddTask = (status: TaskStatus, title: string, description: string, files: File[]) => Promise<string | null>;
 
 function Column({
   status,
@@ -357,6 +374,7 @@ function NewTaskForm({
   const [status, setStatus] = useState(initialStatus);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -365,7 +383,7 @@ function NewTaskForm({
     if (saving || !title.trim()) return;
     setSaving(true);
     setError(null);
-    const message = await onAdd(status, title.trim(), description);
+    const message = await onAdd(status, title.trim(), description, files);
     setSaving(false);
     if (message) return setError(message);
     setTitle("");
@@ -425,14 +443,18 @@ function NewTaskForm({
               <option key={s.id} value={s.id}>{s.label}</option>
             ))}
           </select>
-          <textarea
-            aria-label="Description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Add a description…"
-            rows={5}
-            className="mt-4 w-full rounded-md border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400"
-          />
+          <div className="mt-4">
+            <AttachmentField label="description" files={files} onFiles={setFiles} busy={saving}>
+              <textarea
+                aria-label="Description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Add a description…"
+                rows={5}
+                className="block w-full bg-transparent p-1 text-sm outline-none"
+              />
+            </AttachmentField>
+          </div>
           {failure}
           <div className="mt-4 flex justify-end gap-3 text-sm">
             <button type="button" onClick={close} className="px-3 py-2 text-zinc-600 hover:text-zinc-900">

@@ -13,6 +13,17 @@ Draft → To Do → In Progress → Automatic Review / Manual Review → Reviewe
 Create a task in any column using the input at the bottom or the + beside its name.
 Use Draft for ideas that need more work. Agents skip drafts until someone moves them to To Do.
 
+## Attachments
+
+Drop files onto a description or comment, or use **Attach files**. Existing descriptions
+save files immediately. New tasks and comments publish files on submission. Click a saved
+thumbnail to download the file. Each file can be up to 6 MiB.
+
+Apply the task attachments migration before deploying. It creates the private
+`task-attachments` bucket and access policies. To verify the policies with a disposable
+PostgreSQL 17 cluster, run `bash scripts/test-attachments.sh` with PostgreSQL tools on PATH.
+For the agent upload flow, see [Attachments in the agent guide](src/lib/agent-guide.ts).
+
 ## Stack
 
 - Next.js 16 (App Router) + Tailwind
